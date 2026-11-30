@@ -1,0 +1,45 @@
+services:
+  spark-master:
+    image: apache/spark:3.5.1
+    container_name: spark-master
+    hostname: spark-master
+    command: >
+      /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+      --host spark-master --port 7077 --webui-port 8080
+    ports:
+      - "8080:8080"   # Master UI
+      - "7077:7077"   # Master RPC
+      - "4040:4040"   # Application UI job
+    volumes:
+      - ./app:/opt/spark-app
+      - ./data:/opt/spark-data
+
+  spark-worker-1:
+    image: apache/spark:3.5.1
+    container_name: spark-worker-1
+    hostname: spark-worker-1
+    command: >
+      /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker
+      spark://spark-master:7077 --cores 1 --memory 1g --webui-port 8081
+    ports:
+      - "8081:8081"   # Worker-1 UI
+    depends_on:
+      - spark-master
+    volumes:
+      - ./app:/opt/spark-app
+      - ./data:/opt/spark-data
+
+  spark-worker-2:
+    image: apache/spark:3.5.1
+    container_name: spark-worker-2
+    hostname: spark-worker-2
+    command: >
+      /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker
+      spark://spark-master:7077 --cores 1 --memory 1g --webui-port 8081
+    ports:
+      - "8090:8081"   # Worker-2 UI
+    depends_on:
+      - spark-master
+    volumes:
+      - ./app:/opt/spark-app
+      - ./data:/opt/spark-data
