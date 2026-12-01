@@ -2,18 +2,23 @@ import csv
 import random
 from datetime import datetime, timedelta
 import os
+from pathlib import Path
+
 from tqdm import tqdm
 
 # -------------------------------
 # Configuration
 # -------------------------------
-BASE_DIR = os.getcwd()            # Where PowerShell runs the script
-OUTPUT_DIR = os.path.join(BASE_DIR, "data/raw")
+BASE_DIR = Path(__file__).resolve().parent
+OUTPUT_DIR = Path(os.getenv("DATA_DIR", BASE_DIR / "data")) / "raw"
 OUTPUT_FILE = "retail_sales_raw.csv"
 NUM_RECORDS = 1_000_000
+SEED = 42
 
-os.makedirs(OUTPUT_DIR, exist_ok=True)
-file_path = os.path.join(OUTPUT_DIR, OUTPUT_FILE)
+random.seed(SEED)
+
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+file_path = OUTPUT_DIR / OUTPUT_FILE
 
 # -------------------------------
 # Reference Data
@@ -50,6 +55,8 @@ def random_date(start, end):
 # -------------------------------
 # Data Generation
 # -------------------------------
+run_date = datetime.now().strftime("%Y-%m-%d")
+
 with open(file_path, mode="w", newline="", encoding="utf-8") as file:
     writer = csv.writer(file)
 
@@ -73,7 +80,9 @@ with open(file_path, mode="w", newline="", encoding="utf-8") as file:
     ])
 
     for i in tqdm(range(NUM_RECORDS), desc="Generating records", unit="rows", mininterval=0.5):
-        transaction_id = random.randint(1, NUM_RECORDS // 2)
+        # Unique per row, like a real transaction id
+        transaction_id = i + 1
+
         order_date = random_date(start_date, end_date)
         ship_date = order_date + timedelta(days=random.randint(-3, 10))
 
@@ -91,7 +100,7 @@ with open(file_path, mode="w", newline="", encoding="utf-8") as file:
 
         unit_price = random.choice([
             round(random.uniform(price_min, price_max), 2),
-            -random.uniform(1, 100),
+            -round(random.uniform(1, 100), 2),
             None
         ])
 
@@ -125,7 +134,7 @@ with open(file_path, mode="w", newline="", encoding="utf-8") as file:
             state,
             random.choice(payment_types),
             random.choice(order_statuses),
-            datetime.now().strftime("%Y-%m-%d")
+            run_date
         ])
 
 print(f"✅ Generated {NUM_RECORDS} records at:\n{file_path}")
