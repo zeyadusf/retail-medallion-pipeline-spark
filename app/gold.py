@@ -8,15 +8,22 @@ from pyspark.sql import functions as F
 # Paths & Config
 # ------------------------------------
 BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.getenv("DATA_DIR", BASE_DIR / "data"))
 
-SILVER_PATH = BASE_DIR / "data" / "silver" / "retail_sales_clean.parquet"
-GOLD_DIR = BASE_DIR / "data" / "gold"
+SILVER_PATH = DATA_DIR / "silver" / "retail_sales_clean.parquet"
+GOLD_DIR = DATA_DIR / "gold"
 
 SPARK_MASTER = os.getenv("SPARK_MASTER", "local[*]")
 PARTITIONS = int(os.getenv("SHUFFLE_PARTITIONS", "8"))
 
+# Revenue policy (decided with the project owner):
+#   - Only Delivered orders count as revenue.
+#   - Cancelled and Returned orders are excluded.
+#   - Rows with a money-blocking data issue are excluded (is_valid_for_revenue).
+REVENUE_STATUS = "Delivered"
+
 if not SILVER_PATH.exists():
-    raise FileNotFoundError(f"Silver data not found: {SILVER_PATH}. شغّل sliver.py الأول")
+    raise FileNotFoundError(f"Silver data not found: {SILVER_PATH}. Run silver.py first.")
 
 # ------------------------------------
 # Create Spark Session (Connection)
@@ -32,14 +39,18 @@ spark.sparkContext.setLogLevel("WARN")
 
 try:
     # ------------------------------------
-    # Read Silver Layer
+    # Read Silver Layer and keep only rows allowed for revenue
     # ------------------------------------
     silver_df = spark.read.parquet(str(SILVER_PATH))
+
+    revenue_df = silver_df.filter(
+        (F.col("is_valid_for_revenue")) & (F.col("order_status") == REVENUE_STATUS)
+    )
 
     # ------------------------------------
     # Derived Column: total_amount
     # ------------------------------------
-    silver_df = silver_df.withColumn(
+    revenue_df = revenue_df.withColumn(
         "total_amount",
         F.round(
             F.col("quantity") * F.col("unit_price") * (1 - F.col("discount_pct") / 100),
@@ -48,15 +59,16 @@ try:
     )
 
     # ------------------------------------
-    # 1️⃣ Daily Sales Metrics
+    # 1. Daily Sales Metrics
     # ------------------------------------
     daily_sales_df = (
-        silver_df
+        revenue_df
         .groupBy("order_date")
         .agg(
             F.round(F.sum("total_amount"), 2).alias("total_revenue"),
-            F.count("transaction_id").alias("total_orders"),
-            F.round(F.avg("total_amount"), 2).alias("avg_order_value"),
+            F.countDistinct("transaction_id").alias("total_orders"),
+            F.round(F.sum("total_amount") / F.countDistinct("transaction_id"), 2)
+             .alias("avg_order_value"),
         )
     )
 
@@ -66,15 +78,15 @@ try:
     print("1. Daily sales metrics written")
 
     # ------------------------------------
-    # 2️⃣ Product Category Performance
+    # 2. Product Category Performance
     # ------------------------------------
     product_perf_df = (
-        silver_df
+        revenue_df
         .groupBy("product_category")
         .agg(
             F.round(F.sum("total_amount"), 2).alias("category_revenue"),
             F.sum("quantity").alias("total_units_sold"),
-            F.count("transaction_id").alias("order_count"),
+            F.countDistinct("transaction_id").alias("order_count"),
         )
     )
 
@@ -84,15 +96,16 @@ try:
     print("2. Product category performance written")
 
     # ------------------------------------
-    # 3️⃣ City-Level Revenue Metrics
+    # 3. City-Level Revenue Metrics
     # ------------------------------------
     city_revenue_df = (
-        silver_df
+        revenue_df
         .groupBy("city", "state")
         .agg(
             F.round(F.sum("total_amount"), 2).alias("city_revenue"),
-            F.count("transaction_id").alias("order_count"),
-            F.round(F.avg("total_amount"), 2).alias("avg_order_value"),
+            F.countDistinct("transaction_id").alias("order_count"),
+            F.round(F.sum("total_amount") / F.countDistinct("transaction_id"), 2)
+             .alias("avg_order_value"),
         )
     )
 
